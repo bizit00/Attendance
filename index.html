@@ -11907,16 +11907,16 @@ var VERIFY_OTP_URL  = "https://n8n.skyaifactory.com/webhook/verify-otp";
 var LEAVE_TYPES = [
   "Annual Leave","Sick Leave","Unpaid Leave",
   "Medical Leave","Compassionate Leave",
-  "Maternity/Paternity Leave","Emergency Leave","Others"
+  "Maternity/Paternity Leave","Emergency Leave","Off in Lieu","Others"
 ];
 
 // ── v6.118: editable leave types ──────────────────────────────────────────
 // Stored in Firestore appConfig/leaveTypes { types:[{name,code}], aliases:{ oldName:newName } }.
 // LEAVE_TYPES (the list shown in "Application for Leave") is rebuilt from it live.
 // code = Timesheet code: AL (orange) · MC (blue) · UL (purple) · NPL (yellow).
-var LT_CODES = ["AL", "MC", "UL", "NPL"];
-var LT_CODE_COLOR = { AL: "#0077ff", MC: "#f59e0b", UL: "#7e22ce", NPL: "#6b7280" };
-var LT_CODE_LABEL = { AL: "AL – Annual (orange)", MC: "MC – Medical (blue)", UL: "UL – Urgent (purple)", NPL: "NPL – No pay (yellow)" };
+var LT_CODES = ["AL", "MC", "UL", "NPL", "OIL"];
+var LT_CODE_COLOR = { AL: "#0077ff", MC: "#f59e0b", UL: "#7e22ce", NPL: "#6b7280", OIL: "#0d9488" };
+var LT_CODE_LABEL = { AL: "AL – Annual (orange)", MC: "MC – Medical (blue)", UL: "UL – Urgent (purple)", NPL: "NPL – No pay (yellow)", OIL: "OIL – Off in lieu (teal)" };
 var LEAVE_ALIAS = {}, LEAVE_CODES = {}, _ltUnsub = null, _ltDefaultsCaptured = false;
 function _canonLT(name) {
   var n = name, guard = 0;
@@ -11968,6 +11968,7 @@ var LEAVE_TYPE_COLORS = {
   "Compassionate Leave":      "#7e22ce",
   "Maternity/Paternity Leave":"#00c896",
   "Emergency Leave":          "#e02040",
+  "Off in Lieu":              "#0d9488",
   "Others":                   "#64748b"
 };
 
@@ -16038,6 +16039,7 @@ var TS_LEAVE_MAP = {
   "Compassionate Leave"      :"UL",
   "Maternity/Paternity Leave":"AL",
   "Others"                   :"AL",
+  "Off in Lieu"              :"OIL",   // v6.124
 };
 
 // ── Cell colours (ARGB) ──────────────────────────────────────────────────
@@ -16050,6 +16052,7 @@ var TS_C = {
   WEEKEND :"FF4EA72E", // green          – Weekends
   OFFBOARD:"FF1A1A1A", // near-black     – Offboarded
   OCL     :"FFC0504D", // red            – OCL / Back to School (v6.103)
+  OIL     :"FF5FC9BC", // teal           – OIL / Off in Lieu (v6.124)
   WD      :"FF83CAEB", // pale blue      – Working Days cell
   WHITE   :"FFFFFFFF",
   LTGRAY  :"FFF0F4F8",
@@ -16227,11 +16230,11 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
 
   // Footer rows (5 blank gap rows after last engineer)
   var FRA=6+engineers.length+5;
-  var FRB=FRA+1, FRC=FRA+2, FRD=FRA+3;
+  var FRB=FRA+1, FRC=FRA+2, FRD=FRA+3, FRE=FRA+4;   // v6.124: FRE = OIL legend row
 
   // Row heights
   var wsrows=[];
-  for (var ri=0;ri<FRD+1;ri++)
+  for (var ri=0;ri<FRE+1;ri++)
     wsrows.push(ri===4?{hpt:22}:ri===5?{hpt:18}:{hpt:16});
   ws["!rows"]=wsrows;
 
@@ -16249,6 +16252,7 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
     {s:{r:FRA,c:32},e:{r:FRA,c:34}},{s:{r:FRB,c:32},e:{r:FRB,c:34}},
     {s:{r:FRC,c:32},e:{r:FRC,c:34}},
     {s:{r:FRD,c:32},e:{r:FRD,c:35}},   // v6.104: OCL/Back to School label spans AG:AJ
+    {s:{r:FRE,c:28},e:{r:FRE,c:30}},   // v6.124: OIL legend label AC:AE
   ];
 
   if (siteLabel) {   // v6.121: per-site tab → say which site the engineers reported to
@@ -16282,7 +16286,7 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
   ws[tsRef(R6,WD_COL)]=tsXc("",TS_C.WD);
 
   // ── Engineer rows ────────────────────────────────────────────────────
-  var bgMap={"1":TS_C.WHITE,"AL":TS_C.AL,"MC":TS_C.MC,"UL":TS_C.UL,"NPL":TS_C.NPL,"OCL":TS_C.OCL};
+  var bgMap={"1":TS_C.WHITE,"AL":TS_C.AL,"MC":TS_C.MC,"UL":TS_C.UL,"NPL":TS_C.NPL,"OCL":TS_C.OCL,"OIL":TS_C.OIL};
   engineers.forEach(function(eng,ei){
     var row=6+ei, wd=tsCountWD(eng.days,dateCols);
     ws[tsRef(row,0)]=tsXc(String(eng.sn),TS_C.WHITE,false,"n");
@@ -16298,7 +16302,7 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
       else {
         var val=eng.days[dc.day]||"";
         var bg=bgMap[val]||TS_C.WHITE;
-        var bold=(val==="AL"||val==="MC"||val==="UL"||val==="NPL");
+        var bold=(val==="AL"||val==="MC"||val==="UL"||val==="NPL"||val==="OIL");
         cell={v:(val==="OCL"?"":val),t:"s",s:tsCs(bg,bold,"center","FF000000")};   // OCL: red fill, blank text
       }
       ws[tsRef(row,col)]=cell;
@@ -16327,6 +16331,7 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
              right:{s:"",  l:"Offboarded",      bg:TS_C.OFFBOARD, fg:"FFFFFFFF"}},
     {row:FRD,left:{s:"UL", l:"Urgent Leave",   bg:TS_C.UL,       fg:"FF000000"},
              right:{s:"",  l:"OCL/Back to School", bg:TS_C.OCL,    fg:"FF000000", noMerge:true}},
+    {row:FRE,left:{s:"OIL",l:"Off in Lieu",    bg:TS_C.OIL,      fg:"FF000000"}},   // v6.124
   ];
   LEG.forEach(function(entry){
     var fr=entry.row;
@@ -16343,7 +16348,7 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
     }
   });
 
-  ws["!ref"]=tsRef(R5,0)+":"+tsRef(FRD,WD_COL);
+  ws["!ref"]=tsRef(R5,0)+":"+tsRef(FRE,WD_COL);
   XLSX.utils.book_append_sheet(wb, ws, sheetName);
 }
 
