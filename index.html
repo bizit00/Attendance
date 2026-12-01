@@ -2027,7 +2027,7 @@ tr.on-leave-row td{background:#f0f9ff!important}
         <button class="tb-btn tb-out" onclick="calGoToday()">Today</button>
         <span class="help-dot" data-help="calendar" title="Help">?</span>
       </div>
-      <div style="font-size:.78rem;color:var(--ink3);margin:8px 2px">💡 Click any day to add missing attendance (one or many engineers). Teal <strong>➕</strong> chips are records added by admin — hover for the comment, or open the day to read it in full.</div>
+      <div style="font-size:.78rem;color:var(--ink3);margin:8px 2px">💡 Click any day to add missing attendance (one or many engineers). Grey <strong>➕</strong> chips are attendance added by admin; teal chips are Off in Lieu. Hover for the comment, or open the day to read it in full. Choose <strong>Type → OIL</strong> in the dialog to mark Off in Lieu.</div>
       <div class="cal-grid" id="acalGrid"></div>
     </div>
 
@@ -3218,9 +3218,14 @@ service cloud.firestore {
 <div id="adminAddAttModal" class="modal-overlay">
   <div class="modal-box" style="max-width:520px">
     <button class="modal-close" onclick="adminAddAttClose()">✕</button>
-    <div class="modal-title">➕ Add Missing Attendance</div>
-    <div class="modal-sub">For a day the engineer(s) worked but forgot to check in/out. Select one or several engineers — the same site, times and reason are applied to all. Records are marked <strong>Added by admin</strong>.</div>
+    <div class="modal-title" id="aaTitle">➕ Add Missing Attendance</div>
+    <div class="modal-sub" id="aaSub"></div>
     <div style="display:grid;gap:10px;margin-top:10px">
+      <label style="font-size:.78rem;font-weight:700">Type
+        <select id="aaType" onchange="aaTypeChange()" style="width:100%;padding:8px;border:1.5px solid var(--border);border-radius:8px;margin-top:3px">
+          <option value="att">Attendance — engineer worked but forgot to check in/out</option>
+          <option value="oil">OIL (Off in Lieu) — mark the day as Off in Lieu</option>
+        </select></label>
       <label style="font-size:.78rem;font-weight:700">Date
         <input type="date" id="aaDate" style="width:100%;padding:8px;border:1.5px solid var(--border);border-radius:8px;margin-top:3px" onchange="adminAddAttCheck()"/></label>
       <div>
@@ -3232,9 +3237,9 @@ service cloud.firestore {
         </div>
         <div id="aaEngList" style="max-height:170px;overflow-y:auto;border:1.5px solid var(--border);border-radius:8px;margin-top:4px;padding:4px 8px"></div>
       </div>
-      <label style="font-size:.78rem;font-weight:700">Work site
+      <label id="aaSiteWrap" style="font-size:.78rem;font-weight:700">Work site
         <select id="aaSite" style="width:100%;padding:8px;border:1.5px solid var(--border);border-radius:8px;margin-top:3px"></select></label>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div id="aaTimesWrap" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
         <label style="font-size:.78rem;font-weight:700">Check-in time
           <input type="time" id="aaIn" value="08:00" style="width:100%;padding:8px;border:1.5px solid var(--border);border-radius:8px;margin-top:3px"/></label>
         <label style="font-size:.78rem;font-weight:700">Check-out time
@@ -10869,7 +10874,8 @@ function _calLeavesOnDay(isoDate, siteFilter) {
 function _calChip(r) {
   var color = LEAVE_TYPE_COLORS[r.leaveType] || "#6b7280";
   var name  = (r.empName || r.empId || "?").split(" ")[0].slice(0, 12);
-  return '<span class="cal-chip" style="background:' + color + '" title="' + (r.empName||r.empId) + ' — ' + r.leaveType + '">' + name + '</span>';
+  var _extra = r.addedByAdmin ? ' — added by ' + sanitizeHtml(r.addedBy || "admin") + ': ' + sanitizeHtml(r.reason || "(no comment)") : "";
+  return '<span class="cal-chip" style="background:' + color + '" title="' + sanitizeHtml(r.empName||r.empId||"") + ' — ' + sanitizeHtml(r.leaveType||"") + _extra + '">' + name + '</span>';
 }
 
 function _anRenderLeaveTrendChart(siteFilter) { return; // chart removed
@@ -11154,6 +11160,7 @@ function _aaEngineers() {
 function adminAddAttOpen(isoDate) {
   var m = document.getElementById("adminAddAttModal"); if (!m) return;
   _aaSel = {};
+  document.getElementById("aaType").value = "att";
   var siteSel = document.getElementById("aaSite");
   siteSel.innerHTML = '<option value="__default__">Each engineer\'s default site</option>' + WORK_SITES.map(function(s){ return '<option value="' + String(s.name).replace(/"/g,"&quot;") + '">' + String(s.name).replace(/</g,"&lt;") + '</option>'; }).join("");
   document.getElementById("aaDate").value = isoDate || _sgDay(new Date());
@@ -11165,7 +11172,33 @@ function adminAddAttOpen(isoDate) {
   document.getElementById("aaSaveBtn").disabled = false;
   document.getElementById("aaStatus").textContent = _aaEngineers().length ? "" : "⚠️ No engineers in Onboarding yet.";
   m.classList.add("open");
+  aaTypeChange();
+}
+// v6.125: the same dialog adds missing attendance OR marks OIL (Off in Lieu)
+function _aaIsOil() { return document.getElementById("aaType").value === "oil"; }
+function aaTypeChange() {
+  var oil = _aaIsOil();
+  document.getElementById("aaSiteWrap").style.display = oil ? "none" : "";
+  document.getElementById("aaTimesWrap").style.display = oil ? "none" : "grid";
+  document.getElementById("aaTitle").textContent = oil ? "🏖 Mark OIL (Off in Lieu)" : "➕ Add Missing Attendance";
+  document.getElementById("aaSub").innerHTML = oil
+    ? 'Marks the selected day as <strong>Off in Lieu</strong> for the ticked engineers. It is saved as approved leave, so the Timesheet shows <strong>OIL</strong> on that day.'
+    : 'For a day the engineer(s) worked but forgot to check in/out. Select one or several engineers — the same site, times and reason are applied to all. Records are marked <strong>Added by admin</strong>.';
+  document.getElementById("aaSaveBtn").textContent = oil ? "💾 Mark OIL" : "💾 Add Record(s)";
+  document.getElementById("aaStatus").textContent = "";
+  _aaSel = {};
   aaRenderEngs(); aaRenderDayList();
+}
+// Why an engineer cannot be selected on this day ("" = fine)
+function _aaBlocked(empId, iso) {
+  if (!iso) return "";
+  if (_aaExisting(empId, iso).length) return _aaIsOil() ? "has a check-in that day" : "already has a record";
+  if (_aaIsOil()) {
+    var k = _normIdKey(empId);
+    var lv = (leaveRecs || []).find(function(r){ return _normIdKey(r.empId) === k && (r.status === "approved" || r.status === "pending") && r.fromDate <= iso && r.toDate >= iso; });
+    if (lv) return "already on " + (lv.leaveType || "leave");
+  }
+  return "";
 }
 function adminAddAttClose() { var m = document.getElementById("adminAddAttModal"); if (m) m.classList.remove("open"); }
 // Returns the engineer's existing records on the chosen Singapore day.
@@ -11179,12 +11212,12 @@ function aaRenderEngs() {
   var iso = document.getElementById("aaDate").value, q = (document.getElementById("aaSearch").value || "").trim().toLowerCase();
   var list = _aaEngineers().filter(function(e){ return !q || (e.name + " " + e.id).toLowerCase().indexOf(q) !== -1; });
   document.getElementById("aaEngList").innerHTML = list.length ? list.map(function(e){
-    var k = _normIdKey(e.id), has = iso && _aaExisting(e.id, iso).length > 0;
+    var k = _normIdKey(e.id), blk = _aaBlocked(e.id, iso), has = !!blk;
     if (has) delete _aaSel[k];
     return '<label style="display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:.82rem;cursor:' + (has ? "not-allowed" : "pointer") + ';' + (has ? "opacity:.55" : "") + '">'
       + '<input type="checkbox" ' + (has ? "disabled " : "") + (_aaSel[k] ? "checked " : "") + 'onchange="aaToggle(\'' + String(e.id).replace(/'/g,"") + '\',this.checked)"/>'
       + '<span style="flex:1">' + sanitizeHtml(e.name) + ' <span style="color:var(--ink3)">(' + sanitizeHtml(e.id) + ')</span></span>'
-      + (has ? '<span style="font-size:.68rem;color:var(--red)">already has a record</span>' : '') + '</label>';
+      + (has ? '<span style="font-size:.68rem;color:var(--red)">' + sanitizeHtml(blk) + '</span>' : '') + '</label>';
   }).join("") : '<div style="padding:8px;color:var(--ink3);font-size:.8rem">No engineers match.</div>';
   aaUpdateCount();
 }
@@ -11193,7 +11226,7 @@ function aaSelectAll(on) {
   var iso = document.getElementById("aaDate").value, q = (document.getElementById("aaSearch").value || "").trim().toLowerCase();
   _aaEngineers().forEach(function(e){
     if (q && (e.name + " " + e.id).toLowerCase().indexOf(q) === -1) return;
-    if (iso && _aaExisting(e.id, iso).length) return;
+    if (iso && _aaBlocked(e.id, iso)) return;
     var k = _normIdKey(e.id); if (on) _aaSel[k] = true; else delete _aaSel[k];
   });
   aaRenderEngs();
@@ -11210,15 +11243,73 @@ function _aaAddedOnDay(iso) {
 function aaRenderDayList() {
   var iso = document.getElementById("aaDate").value, box = document.getElementById("aaDayList"); if (!box) return;
   var rows = iso ? _aaAddedOnDay(iso) : [];
-  box.innerHTML = rows.length ? '<div style="font-size:.76rem;font-weight:700;margin-bottom:4px">📝 Already added by admin on ' + iso + '</div>'
+  var oils = iso ? (leaveRecs || []).filter(function(r){ return r.addedByAdmin && r.leaveType === "Off in Lieu" && r.fromDate <= iso && r.toDate >= iso; }) : [];
+  var oilHtml = oils.length ? '<div style="font-size:.76rem;font-weight:700;margin:6px 0 4px">🏖 OIL marked by admin on ' + iso + '</div>' + oils.map(function(r){
+    return '<div style="font-size:.76rem;border:1px solid var(--border);border-radius:8px;padding:6px 8px;margin-bottom:4px;background:#f0fdfa"><strong>' + sanitizeHtml(r.empName || r.empId) + '</strong>'
+      + '<div style="color:var(--ink2)">💬 ' + sanitizeHtml(r.reason || "(no comment)") + '</div><div style="color:var(--ink3);font-size:.7rem">by ' + sanitizeHtml(r.addedBy || "admin") + (r.addedAt ? " · " + new Date(r.addedAt).toLocaleString("en-SG") : "") + '</div></div>';
+  }).join("") : "";
+  box.innerHTML = oilHtml + (rows.length ? '<div style="font-size:.76rem;font-weight:700;margin-bottom:4px">📝 Already added by admin on ' + iso + '</div>'
     + rows.map(function(r){
       return '<div style="font-size:.76rem;border:1px solid var(--border);border-radius:8px;padding:6px 8px;margin-bottom:4px;background:#f8fafc">'
         + '<strong>' + sanitizeHtml(r.empName || r.empId) + '</strong> · ' + sanitizeHtml(r.site || "") + ' · ' + sanitizeHtml(r.checkinTime || "") + '–' + sanitizeHtml(r.checkoutTime || "")
         + '<div style="color:var(--ink2)">💬 ' + sanitizeHtml(r.addedReason || "(no comment)") + '</div>'
         + '<div style="color:var(--ink3);font-size:.7rem">by ' + sanitizeHtml(r.addedBy || "admin") + (r.addedAt ? " · " + new Date(r.addedAt).toLocaleString("en-SG") : "") + '</div></div>';
-    }).join("") : "";
+    }).join("") : "");
 }
+// v6.125: mark OIL — writes an approved "Off in Lieu" leave per engineer for the chosen day.
+// Created as pending then approved (the existing Firestore rules only allow creating pending leave,
+// and let admin update it), with a fixed document id so saving twice never duplicates.
+function aaSaveOil() {
+  var iso = document.getElementById("aaDate").value, reason = (document.getElementById("aaReason").value || "").trim();
+  var st = document.getElementById("aaStatus"), btn = document.getElementById("aaSaveBtn");
+  function bad(m){ st.innerHTML = '<span style="color:var(--red)">' + m + '</span>'; }
+  var ids = Object.keys(_aaSel);
+  if (!ids.length) return bad("Select at least one engineer.");
+  if (!iso) return bad("Select a date.");
+  var dow = new Date(iso + "T00:00:00Z").getUTCDay();
+  if (dow === 0 || dow === 6) return bad("That day is a weekend — OIL is for working days.");
+  if (typeof phName === "function" && phName(iso)) return bad("That day is a public holiday (" + phName(iso) + ") — OIL is for working days.");
+  if (!reason) return bad("Please enter a reason / comment.");
+  if (!fbOk || !db) return bad("Firestore not available.");
+  var problems = [], engs = _aaEngineers().filter(function(e){ return _aaSel[_normIdKey(e.id)]; }).filter(function(e){
+    var b = _aaBlocked(e.id, iso); if (b) { problems.push(e.name + ": " + b); return false; } return true;
+  });
+  if (!engs.length) return bad(problems.join("\n") || "Nothing to add.");
+  var who = _adminTag(), nowD = new Date();
+  btn.disabled = true; st.textContent = "⏳ Saving " + engs.length + " OIL day" + (engs.length !== 1 ? "s" : "") + "…";
+  var okNames = [], failNames = [];
+  Promise.all(engs.map(function(e){
+    var onb = (_onbRecords || []).find(function(r){ return (r.engId || r._id) === e.id; }) || {};
+    var ref = db.collection("leaveApplications").doc("oil_" + _normIdKey(e.id) + "_" + iso);
+    var base = {
+      empId: e.id, empName: onb.name || e.name, empEmail: onb.email || "", site: e.site || "",
+      managerId: "", managerName: "", managerEmail: "",
+      leaveType: "Off in Lieu", fromDate: iso, toDate: iso, numDays: 1, reason: reason.slice(0, 200),
+      attachmentName: null, attachmentBase64: null,
+      status: "pending", appliedAt: nowD.getTime(), appliedDate: nowD.toLocaleDateString("en-SG"), appliedISO: nowD.toISOString(),
+      decidedAt: null, decidedDate: null, decidedBy: null, rejectReason: null,
+      addedByAdmin: true, addedBy: who, addedAt: nowD.getTime()
+    };
+    return ref.set(base).then(function(){
+      return ref.update({ status: "approved", decidedAt: nowD.getTime(), decidedDate: nowD.toLocaleDateString("en-SG"), decidedBy: who });
+    }).then(function(){ okNames.push(e.name); })
+      .catch(function(err){ console.error("[OIL] write failed:", e.id, err); failNames.push(e.name + " (" + ((err && err.message) || err) + ")"); });
+  })).then(function(){
+    btn.disabled = false;
+    if (!failNames.length) {
+      toast("✅ Marked OIL for " + okNames.length + " engineer" + (okNames.length !== 1 ? "s" : "") + " on " + iso + (problems.length ? " · " + problems.length + " skipped" : ""), "t-ok");
+      if (!problems.length) { adminAddAttClose(); return; }
+    }
+    _aaSel = {}; aaRenderEngs();
+    st.innerHTML = (okNames.length ? '<span style="color:var(--green)">✅ OIL marked: ' + sanitizeHtml(okNames.join(", ")) + '</span>\n' : "")
+      + (problems.length ? '<span style="color:var(--red)">Skipped:\n' + sanitizeHtml(problems.join("\n")) + '</span>\n' : "")
+      + (failNames.length ? '<span style="color:var(--red)">❌ Failed: ' + sanitizeHtml(failNames.join(", ")) + '. A failed one may be left as a pending Off in Lieu leave — check Leave Mgmt.</span>' : "");
+    setTimeout(aaRenderDayList, 800);
+  });
+}
+
 function adminAddAttSave() {
+  if (_aaIsOil()) return aaSaveOil();
   var iso = document.getElementById("aaDate").value, siteSel = document.getElementById("aaSite").value;
   var tIn = document.getElementById("aaIn").value, tOut = document.getElementById("aaOut").value;
   var reason = (document.getElementById("aaReason").value || "").trim();
@@ -11328,7 +11419,7 @@ function _renderCalendarInto(prefix, editable) {
     if (editable) {   // v6.122: show attendance the admin added, with the comment on hover
       var _added = _aaAddedOnDay(isoDate).filter(function(r){ return !siteFilter || r.site === siteFilter; });
       _added.slice(0, 3).forEach(function(r){
-        chips += '<span class="cal-chip" style="background:#0d9488" title="' + sanitizeHtml((r.empName || r.empId) + ' — added by ' + (r.addedBy || "admin") + ': ' + (r.addedReason || "(no comment)")) + '">➕ ' + sanitizeHtml((r.empName || r.empId || "?").split(" ")[0].slice(0, 12)) + '</span>';
+        chips += '<span class="cal-chip" style="background:#475569" title="' + sanitizeHtml((r.empName || r.empId) + ' — added by ' + (r.addedBy || "admin") + ': ' + (r.addedReason || "(no comment)")) + '">➕ ' + sanitizeHtml((r.empName || r.empId || "?").split(" ")[0].slice(0, 12)) + '</span>';
       });
       if (_added.length > 3) chips += '<span class="cal-more" title="Click the day to see all">+' + (_added.length - 3) + '</span>';
     }
