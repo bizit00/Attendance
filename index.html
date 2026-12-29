@@ -2065,25 +2065,25 @@ tr.on-leave-row td{background:#f0f9ff!important}
   <div class="team-subbar">
     <!-- inline style = the pre-JS active state; teamSubTab() writes these same two properties. Do not move it into the class or the bar renders with no tab highlighted until first click. -->
     <button id="teamSubBtnOnboarding" class="team-sub-tab" onclick="teamSubTab('onboarding')"
-            style="color:var(--blue);border-bottom:2px solid var(--blue)">📋 Onboarding</button>
-    <button id="teamSubBtnAccounts" class="team-sub-tab" onclick="teamSubTab('accounts')">👷 Eng Accounts</button>
-    <button id="teamSubBtnManagers" class="team-sub-tab" onclick="teamSubTab('managers')">👔 Team Managers</button>
+            style="color:var(--blue);border-bottom:2px solid var(--blue)">Onboarding</button>
+    <button id="teamSubBtnAccounts" class="team-sub-tab" onclick="teamSubTab('accounts')">Eng Accounts</button>
+    <button id="teamSubBtnManagers" class="team-sub-tab" onclick="teamSubTab('managers')">Team Managers</button>
     <span class="team-sub-div" aria-hidden="true"></span>
     <!-- v6.63: both admin config actions live here; they open modals, they do not switch panes -->
     <div class="team-sub-acts">
       <!-- v6.76 (Issue 4): moved here from Leave Mgmt toolbar -->
       <button id="teamSubBtnEntitlements" class="team-sub-act" onclick="anOpenEntitlements()"
-              title="Set leave entitlements per engineer">⚙️ Entitlements</button>
+              title="Set leave entitlements per engineer">Leave Entitlement</button>
       <button id="teamSubBtnManpower" class="team-sub-act" onclick="anOpenManpowerConfig()"
-              title="Set required manpower per site">⚙️ Configure Manpower</button>
+              title="Set required manpower (headcount) per site — the number after the / in the Attendance Status by Site chart">Configure Manpower</button>
       <button id="teamSubBtnSites" class="team-sub-act" onclick="openSitesModal()"
-              title="Add, edit or remove work sites (name + GPS)">📍 Work Sites</button>
+              title="Add, edit or remove work sites (name + GPS)">Work Sites</button>
       <button id="teamSubBtnHolidays" class="team-sub-act" onclick="phOpen()"
-              title="Set public holiday dates (used by the Timesheet and leave day counts)">🎌 Public Holidays</button>
+              title="Set public holiday dates (used by the Timesheet and leave day counts)">Public Holidays</button>
       <button id="teamSubBtnLeaveTypes" class="team-sub-act" onclick="ltOpen()"
-              title="Add, rename, merge or remove leave types (synced to the leave application form)">🏷 Leave Types</button>
+              title="Add, rename, merge or remove leave types (synced to the leave application form)">Leave Types</button>
       <button id="teamSubBtnOtpPolicy" class="team-sub-act" onclick="openOtpPolicyModal()"
-              title="Enable or disable email OTP verification on first check-in">🔐 Check-in Security</button>
+              title="Enable or disable email OTP verification on first check-in">Check-in Security</button>
     </div>
   </div>
 
@@ -2109,7 +2109,7 @@ tr.on-leave-row td{background:#f0f9ff!important}
         <table id="onbTable">
           <thead><tr>
             <th style="width:30px"><input type="checkbox" id="onbSelectAllChk" onchange="onbToggleSelectAll(this.checked)" title="Select all"></th>
-            <th>Eng ID</th><th>Name</th><th>Gender</th><th>Default Site</th><th>NRIC</th>
+            <th>Eng ID</th><th>Name</th><th>Gender</th><th>Default Site</th><th>Start</th><th>End</th><th>NRIC</th>
             <th>Phone</th><th>Email</th><th>Status</th><th>Actions</th>
           </tr></thead>
           <tbody id="onbTbody"></tbody>
@@ -3390,6 +3390,16 @@ service cloud.firestore {
         <label>Phone Number</label>
         <input type="text" id="onbPhone" placeholder="e.g. +65 9123 4567"/>
       </div>
+
+      <div class="field">
+        <label>Start Date</label>
+        <input type="date" id="onbStartDate"/>
+      </div>
+      <div class="field">
+        <label>End Date</label>
+        <input type="date" id="onbEndDate"/>
+      </div>
+      <div style="grid-column:1/-1;font-size:.74rem;color:var(--ink3);margin-top:-6px">Optional. The Analytics chart and the Timesheet only show this engineer from the start date until the end date. Leave a date empty for no limit.</div>
 
       <div class="field" style="grid-column:1/-1">
         <label>Address</label>
@@ -8360,6 +8370,8 @@ var _anLeaveStatusAsOfLabel = "";  // human-readable date label shown in tooltip
 function _anBuildBreakdown(rows) {
   var siteFilter = (document.getElementById("anSite") || {}).value || "";
   var siteMap = {};
+  // v6.126: ignore check-ins dated outside the engineer's start/end window
+  rows = (rows || []).filter(function(r){ return !r.empId || _engActiveOn(r.empId, _anIsoDate(r)); });
 
   rows.forEach(function(r) {
     var site = r.site || "Unknown";
@@ -8442,6 +8454,7 @@ function _anBuildBreakdown(rows) {
     var site = dsMap[id];
     if (siteFilter && site !== siteFilter) return;
     if (!_liveSiteNames[site]) return; // v6.78: drop stale/deleted default-site references
+    if (!_engActiveOn(id, asOf)) return; // v6.126: not started yet / already ended on the as-of day
     if (!rosterSites[site]) rosterSites[site] = [];
     rosterSites[site].push(id);
   });
@@ -8804,7 +8817,10 @@ function _anEngineerTotalCount() {
   // Prefer the live onboarding cache (freshest, updated when the tab is viewed),
   // then the independently-loaded registry count, then a fallback of distinct
   // engineers ever seen in attendance so the denominator is never below the numerator.
-  if (Array.isArray(_onbRecords) && _onbRecords.length) return _onbRecords.length;
+  if (Array.isArray(_onbRecords) && _onbRecords.length) {   // v6.126: only engineers active on the as-of day
+    var _asOfK = (document.getElementById("anDateTo") || {}).value || _sgDay(new Date());
+    return _onbRecords.filter(function(r){ return _engActiveOn(r.engId || r._id, _asOfK); }).length;
+  }
   if (_anEngineerTotal != null) return _anEngineerTotal;
   var ids = {};
   allRecs.forEach(function(r){ if (r.empId) ids[r.empId] = true; });
@@ -9898,13 +9914,15 @@ function _anGapAnalysis(isoDate) {
       if (!r.site || !r.empId) return;
       var rDate = _anIsoDate(r);
       if (rDate !== isoDate) return;
+      if (!_engActiveOn(r.empId, isoDate)) return;   // v6.126
       if (!checkinSets[r.site]) checkinSets[r.site] = {};
       checkinSets[r.site][r.empId] = true;
     });
   }
 
   return siteNames.map(function(site){
-    var rosterSet = rosters[site] || {};
+    var rosterSet = {};
+    Object.keys(rosters[site] || {}).forEach(function(id){ if (_engActiveOn(id, isoDate)) rosterSet[id] = true; });   // v6.126
     var roster = Object.keys(rosterSet).length;
     var onLeaveSet = _anOnLeaveEmpIds(isoDate, site);
     // Only count "on leave" empIds that are part of this site's historical roster
@@ -11090,6 +11108,7 @@ function esBuild() {
     if (!r.empId || !r.checkinTimestamp) return;
     var day = _sgDay(new Date(r.checkinTimestamp));
     if (day < per.from || day > per.to) return;
+    if (!_engActiveOn(r.empId, day)) return;   // v6.126
     if (site && r.site !== site) return;
     var e = row(r.empId, r.empName, r.site); if (!e) return;
     e.days[day] = true; if (r.isLate) e.late++; e.lastSite = r.site;
@@ -11112,6 +11131,7 @@ function esBuild() {
   });
   var list = Object.keys(engs).map(function(k){ var e = engs[k]; e.checkinDays = Object.keys(e.days).length; return e; })
     .filter(function(e){ return !site || e.checkinDays || e.leaveTotal || e.site === site; })
+    .filter(function(e){ return _engOverlaps(e.id, per.from, per.to); })   // v6.126: hide engineers outside their start/end window
     .filter(function(e){ return !q || (e.name + " " + e.id).toLowerCase().indexOf(q) !== -1; })
     .sort(function(a, b){ return a.name.localeCompare(b.name); });
   var usedTypes = types.filter(function(t){ return list.some(function(e){ return e.leave[t]; }); });
@@ -16243,7 +16263,7 @@ function tsBuildData(year, month, phDays, siteFilter, onlySite) {   // v6.121: o
   });
 
   // Sort by name
-  var engList = Object.keys(engMap).map(function(id){
+  var engList = Object.keys(engMap).filter(function(id){ return _engOverlaps(id, monthStart, monthEnd); }).map(function(id){   // v6.126: drop engineers whose start/end window misses this month
     return {empId:id, name:engMap[id].name, site:(onlySite || engMap[id].site)};
   }).sort(function(a,b){ return a.name.localeCompare(b.name); });
 
@@ -16277,8 +16297,13 @@ function tsBuildData(year, month, phDays, siteFilter, onlySite) {   // v6.121: o
   // Build per-engineer days object
   engList.forEach(function(eng, i) {
     eng.sn = i+1;
-    var days={};
+    var days={}, off={};
+    dateCols.forEach(function(dc) {   // v6.126: days outside the start/end window are blacked out and carry no data
+      if (!_engActiveOn(eng.empId, year+"-"+tsPad2(month)+"-"+tsPad2(dc.day))) off[dc.day] = true;
+    });
+    eng.off = off;
     dateCols.forEach(function(dc) {
+      if (off[dc.day]) return;
       if (dc.isWeekend) return;
       if (phDays.indexOf(dc.day)!==-1) {   // v6.115: PH shows "PH" unless the engineer actually checked in that day
         var _pa = attendByEng[eng.empId] && attendByEng[eng.empId][dc.day];
@@ -16388,7 +16413,8 @@ function tsGenerateSheet(wb, year, month, engineers, phDays, tabName, siteLabel)
     ws[tsRef(row,5)]=tsXc("",            TS_C.WHITE);
     dateCols.forEach(function(dc,i){
       var col=6+i, isPH=phDays.indexOf(dc.day)!==-1, cell;
-      if (dc.isWeekend)    cell=tsXc("",TS_C.WEEKEND);
+      if (eng.off && eng.off[dc.day]) cell=tsXc("",TS_C.OFFBOARD);   // v6.126: before start date / after end date
+      else if (dc.isWeekend)    cell=tsXc("",TS_C.WEEKEND);
       else if (isPH && !eng.days[dc.day]) cell=tsXc("PH",TS_C.PH,true);
       else {
         var val=eng.days[dc.day]||"";
@@ -17180,6 +17206,31 @@ function _onbMatches(r) {
   return hay.indexOf(_onbSearch) !== -1;
 }
 
+// ── v6.126: engineer employment window (Onboarding start / end date) ───────────────
+// An engineer with no dates is active always. The Analytics chart, Manpower Gap, Timesheet and Engineer
+// Summary only show an engineer from startDate until endDate (inclusive).
+var _onbWinSrc = null, _onbWinLen = -1, _onbWinMap = {};
+function _onbWindow(empId) {
+  if (typeof _onbRecords === "undefined" || !_onbRecords) return null;
+  if (_onbWinSrc !== _onbRecords || _onbWinLen !== _onbRecords.length) {
+    _onbWinSrc = _onbRecords; _onbWinLen = _onbRecords.length; _onbWinMap = {};
+    _onbRecords.forEach(function(r){ var k = _normIdKey(r.engId || r._id); if (k && (r.startDate || r.endDate)) _onbWinMap[k] = { start: r.startDate || "", end: r.endDate || "" }; });
+  }
+  return _onbWinMap[_normIdKey(empId)] || null;
+}
+function _engActiveOn(empId, iso) {
+  var w = _onbWindow(empId); if (!w || !iso) return true;
+  if (w.start && iso < w.start) return false;
+  if (w.end && iso > w.end) return false;
+  return true;
+}
+function _engOverlaps(empId, fromIso, toIso) {
+  var w = _onbWindow(empId); if (!w) return true;
+  if (w.start && w.start > toIso) return false;
+  if (w.end && w.end < fromIso) return false;
+  return true;
+}
+
 // v6.110 — the name an engineer typed on their phone at check-in (e.g. "iphone3") was shown on the
 // dashboard forever, even after the admin corrected it in Onboarding. The Onboarding name is the
 // official one: apply it to the in-memory attendance rows (display only — the database record is unchanged).
@@ -17211,7 +17262,7 @@ function loadOnboarding() {
       _onbRecords = [];
       snap.forEach(function(d) { _onbRecords.push(Object.assign({ _id: d.id }, d.data())); });
       _onbRenderTable();
-      if (_applyOnbNames() && typeof renderAll === "function") renderAll();   // v6.110: dashboard picks up corrected names
+      _applyOnbNames(); if (typeof renderAll === "function") renderAll();   // v6.110/v6.126: dashboard picks up corrected names + employment windows
       // v6.67: repair any stored status the derived badge just contradicted.
       _onbReconcileActivations(_onbRecords, _onbActiveIdSet(typeof allRecs !== "undefined" ? allRecs : []));
     })
@@ -17320,7 +17371,7 @@ function _onbRenderTable() {
 
   var rows = _onbRecords.filter(_onbMatches);
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--ink3)">'
+    tbody.innerHTML = '<tr><td colspan="12" style="text-align:center;padding:24px;color:var(--ink3)">'
       + 'No engineers match “' + sanitizeHtml(_onbSearch) + '”</td></tr>';
     _onbUpdateBulkDeleteBtn();
     _onbSyncSelectAllState();
@@ -17342,6 +17393,8 @@ function _onbRenderTable() {
           ? '<span style="font-size:.82rem">' + sanitizeHtml(r.defaultSite) + '</span>'
           : '<span style="font-size:.72rem;font-weight:700;color:#9ca3af;background:#f3f4f6;padding:2px 8px;border-radius:30px">Unassigned</span>')
         + '</td>'
+      + '<td style="font-size:.78rem;white-space:nowrap">' + sanitizeHtml(r.startDate||"—") + '</td>'
+      + '<td style="font-size:.78rem;white-space:nowrap">' + sanitizeHtml(r.endDate||"—") + '</td>'
       + '<td style="font-family:var(--mono);font-size:.78rem">' + sanitizeHtml(r.nric||"—") + '</td>'
       + '<td>' + sanitizeHtml(r.phone||"—") + '</td>'
       + '<td style="font-size:.82rem">' + sanitizeHtml(r.email||"—") + '</td>'
@@ -17488,7 +17541,7 @@ function onbOpenForm(id) {
   if (!modal) return;
 
   // Clear form
-  ["onbEngId","onbName","onbPhone","onbNric","onbAddress","onbEmail"].forEach(function(fid) {
+  ["onbEngId","onbName","onbPhone","onbNric","onbAddress","onbEmail","onbStartDate","onbEndDate"].forEach(function(fid) {
     var el = document.getElementById(fid); if (el) el.value = "";
   });
   var gSel = document.getElementById("onbGender"); if (gSel) gSel.value = "";
@@ -17516,6 +17569,8 @@ function onbOpenForm(id) {
     var ph = document.getElementById("onbPhone"); if (ph) ph.value = rec.phone||"";
     var ad = document.getElementById("onbAddress"); if (ad) ad.value = rec.address||"";
     var em = document.getElementById("onbEmail"); if (em) em.value = rec.email||"";
+    var sd = document.getElementById("onbStartDate"); if (sd) sd.value = rec.startDate||"";
+    var ed = document.getElementById("onbEndDate"); if (ed) ed.value = rec.endDate||"";
   } else {
     // Add mode
     if (title) title.textContent = "＋ Add Engineer";
@@ -17578,12 +17633,15 @@ function onbSave() {
   var phone   = ((document.getElementById("onbPhone")||{}).value||"").trim();
   var address = ((document.getElementById("onbAddress")||{}).value||"").trim();
   var email   = ((document.getElementById("onbEmail")||{}).value||"").trim().toLowerCase();
+  var startDate = (document.getElementById("onbStartDate")||{}).value||"";
+  var endDate   = (document.getElementById("onbEndDate")||{}).value||"";
   var statusEl = document.getElementById("onbFormStatus");
 
   if (!engId || engId === "Eng") { if (statusEl) { statusEl.style.color="var(--red)"; statusEl.textContent="Engineer ID is required."; } return; }
   if (!name)  { if (statusEl) { statusEl.style.color="var(--red)"; statusEl.textContent="Name is required."; } return; }
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { if (statusEl) { statusEl.style.color="var(--red)"; statusEl.textContent="Valid email is required."; } return; }
   if (!defaultSite) { if (statusEl) { statusEl.style.color="var(--red)"; statusEl.textContent="Default site is required."; } return; }
+  if (startDate && endDate && endDate < startDate) { if (statusEl) { statusEl.style.color="var(--red)"; statusEl.textContent="End date cannot be before the start date."; } return; }
 
   if (statusEl) statusEl.textContent = "Saving…";
 
@@ -17599,6 +17657,8 @@ function onbSave() {
     phone: phone,
     address: address,
     email: email,
+    startDate: startDate,
+    endDate: endDate,
     status: editId ? ((_onbRecords.find(function(r){return r._id===editId;})||{}).status||"pending") : "pending",
     createdAt: editId ? ((_onbRecords.find(function(r){return r._id===editId;})||{}).createdAt||now) : now,
     createdBy: editId ? ((_onbRecords.find(function(r){return r._id===editId;})||{}).createdBy||adminEmail) : adminEmail,
