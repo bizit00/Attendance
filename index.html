@@ -10654,13 +10654,19 @@ function anOpenEntitlements() {
   anCloseEntEmpDropdown();
 
   var seen = {};
-  leaveRecs.forEach(function(r) {
-    if (r.empId && !seen[r.empId]) { seen[r.empId] = r.empName || r.empId; }
-  });
-  // v6.61: also list onboarded engineers so admins can set quotas BEFORE the engineer's first
-  // leave application. engId is stored "Eng"-prefixed — the same format leave submissions use —
-  // so the leaveEntitlements key (empId_year) matches at submit time and the quota block fires.
-  (typeof _onbRecords !== "undefined" ? _onbRecords : []).forEach(function(o) {
+  var _onbList = (typeof _onbRecords !== "undefined" ? _onbRecords : []);
+  // v6.127: the picker lists ONLY engineers registered in Onboarding, so old test / demo engineers
+  // that only appear in leftover leave records no longer show up. (If Onboarding has not loaded yet,
+  // fall back to the old behaviour rather than showing an empty list.)
+  if (!_onbList.length) {
+    leaveRecs.forEach(function(r) {
+      if (r.empId && !seen[r.empId]) { seen[r.empId] = r.empName || r.empId; }
+    });
+  }
+  // v6.61: onboarded engineers can have quotas set BEFORE their first leave application. engId is stored
+  // "Eng"-prefixed — the same format leave submissions use — so the leaveEntitlements key (empId_year)
+  // matches at submit time and the quota block fires.
+  _onbList.forEach(function(o) {
     var id = o.engId || o._id;
     if (id && !seen[id]) seen[id] = o.name || id;
   });
